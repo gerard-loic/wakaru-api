@@ -178,7 +178,12 @@ class ModelHelper:
           PROGRESSIVE_WINDOW premières selon la colonne `order` (la table doit
           avoir cette colonne) ;
         - "revision" : seulement les lignes "encours" ou "maitrise" (même
-          règle que `knowledge_gating`).
+          règle que `knowledge_gating`) ;
+        - "favorites" : seulement les lignes que l'utilisateur a mises en
+          favori (table `favorites`), même sans ligne `user_knowledge` (la
+          clé `user_knowledge` vaut alors None) ;
+        - "any" : n'importe quelle ligne, connue ou non de l'utilisateur (ex.
+          leurres des entraînements sur les favoris).
 
         Les lignes dont l'id figure dans `avoid_ids` ne sont jamais choisies.
 
@@ -249,18 +254,20 @@ class ModelHelper:
         """Requête des lignes de `table` liées à `user_id` dans
         `user_knowledges`, restreintes par `focus` et `filters` (voir
         `getRandom`). Sélectionne la ligne et son `user_knowledge`."""
-        if focus not in ("random", "weakness", "theme", "progressive", "revision"):
+        if focus not in ("random", "weakness", "theme", "progressive", "revision", "favorites", "any"):
             raise ValueError(f"Focus '{focus}' non supporté.")
 
         model = resolve_model(table)
         python_class = model.python_class
         uk_class = resolve_model("user_knowledge").python_class
+        #Favoris et "any" : la ligne `user_knowledge` n'est pas exigée (jointure externe) ;
+        #pour les favoris, l'accès a été vérifié à la mise en favori (ex. kana jamais travaillé)
         query = select(python_class, uk_class).join(uk_class, and_(
             uk_class.entity_id == model.pk_column,
             uk_class.entity_name == model.name,
             uk_class.user_id == user_id,
             uk_class.deleted_at.is_(None),
-        ))
+        ), isouter=(focus in ("favorites", "any")))
         if focus == "weakness":
             query = query.where(knowledge_type_conditions()["arevoir"])
         if focus == "revision":
@@ -268,6 +275,8 @@ class ModelHelper:
             query = query.where(or_(conditions["encours"], conditions["maitrise"]))
         if focus == "theme":
             query = query.where(model.pk_column.in_(self._themeIdsQuery(model, user_id)))
+        if focus == "favorites":
+            query = query.where(model.pk_column.in_(self._favoriteIdsQuery(model, user_id)))
         if hasattr(python_class, "deleted_at"):
             query = query.where(python_class.deleted_at.is_(None))
         for path, value in (filters or {}).items():
@@ -290,6 +299,15 @@ class ModelHelper:
             .limit(PROGRESSIVE_WINDOW)
             #Mêmes tables que la requête englobante : sans ça, SQLAlchemy les corrèlerait
             .correlate(None)
+        )
+
+    def _favoriteIdsQuery(self, model: type[EntityModel], user_id: Any) -> Any:
+        """SELECT des ids de `model` que `user_id` a mis en favori."""
+        favorite = resolve_model("favorite").table.c
+        return select(favorite.entity_id).where(
+            favorite.entity_name == model.name,
+            favorite.user_id == user_id,
+            favorite.deleted_at.is_(None),
         )
 
     def _currentThemeId(self, user_id: Any) -> Any | None:

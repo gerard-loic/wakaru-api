@@ -14,6 +14,15 @@ MIN_ITEMS = 5
 #Sujets tirés au hasard par le mode mix
 MIX_SUBJECTS = ["words", "hiraganas", "katakanas", "kanjis", "sentences"]
 
+#Sujets qui mélangent les MIX_SUBJECTS ; "favorites" ne tire que parmi les favoris de l'utilisateur
+MIXED_SUBJECTS = ["mix", "favorites"]
+
+#Nombre minimum de favoris (tous types confondus) pour proposer le sujet favorites
+MIN_FAVORITES = 5
+
+#Sujets sans mode "français" : dans les favoris, le son (reading) y remplace le français
+KANA_SUBJECTS = ["hiraganas", "katakanas"]
+
 #Nombre maximum de leurres écartés (car synonymes ou homonymes de la réponse) par question
 MAX_REJECTED_PROPOSITIONS = 20
 
@@ -47,6 +56,12 @@ class TrainingHelper:
 
             #Le sujet kanjis n'est proposé qu'à partir de MIN_ITEMS kanjis connus
             if subject == "kanjis" and TrainingHelper._countKnown(model, user_id, subject, "random") < MIN_ITEMS:
+                continue
+
+            #Le sujet favorites n'est proposé qu'à partir de MIN_FAVORITES favoris
+            if subject == "favorites" and sum(
+                TrainingHelper._countKnown(model, user_id, s, "favorites") for s in MIX_SUBJECTS
+            ) < MIN_FAVORITES:
                 continue
 
             #Les focus weakness et revision ne sont proposés qu'à partir de MIN_ITEMS éléments
@@ -186,7 +201,7 @@ class TrainingHelper:
 
     def __init__(self, db: Session, user_id:int, subject:str, element_from:str, element_to:list, focus:str, number:int|None=None):
         """
-        Subjects : words, hiraganas, katakanas, kanjis, sentences, mix
+        Subjects : words, hiraganas, katakanas, kanjis, sentences, mix, favorites (mix limité aux favoris)
         element_from : char, reading, french, char_or_reading (mix)
         element_to : char, reading, french, char_or_reading (mix), drawing (hiraganas et katakanas)
         focus : theme, weakness, random, revision, progressive (hiraganas et katakanas)
@@ -200,7 +215,7 @@ class TrainingHelper:
         self._logger = logging.getLogger("sylo_api.traininghelper")
 
         #Vérification des conformités
-        if subject not in ["words","hiraganas","katakanas","kanjis","sentences","mix"]:
+        if subject not in ["words","hiraganas","katakanas","kanjis","sentences","mix","favorites"]:
             raise Exception(f"Subject {subject} not supported")
         
         if element_from not in ["char", "reading", "french", "char_or_reading"]:
@@ -243,16 +258,26 @@ class TrainingHelper:
         self._element_to = element_to
         self._number = number if number is not None else TrainingHelper._nbItems(subject)
         self._focus = focus
+        #Focus utilisé pour tirer les items : le sujet favorites ne tire que parmi les favoris
+        self._item_focus = "favorites" if subject == "favorites" else focus
 
         #Sujets du mix compatibles avec les éléments demandés et disponibles pour l'utilisateur
-        if subject == "mix":
+        #(pour les favoris, un seul kanji suffit : un favori est forcément déjà connu)
+        if subject in MIXED_SUBJECTS:
             self._mix_subjects = [
                 s for s in MIX_SUBJECTS
-                if self._resolveElements(TRAININGCONF[s], element_from, element_to) is not None
-                and TrainingHelper._countKnown(self._model, user_id, s, focus) >= (MIN_ITEMS if s == "kanjis" else 1)
+                if self._subjectElements(s, element_from, element_to) is not None
+                and TrainingHelper._countKnown(self._model, user_id, s, self._item_focus) >= (MIN_ITEMS if s == "kanjis" and subject == "mix" else 1)
             ]
             if not self._mix_subjects:
                 raise Exception("Aucun sujet disponible pour ce mode")
+            #Favoris : chaque sujet pèse son nombre de favoris, pour que tous les éléments
+            #aient la même chance d'être tirés (sinon 1 katakana favori reviendrait sans cesse)
+            self._mix_weights = None
+            if subject == "favorites":
+                self._mix_weights = [
+                    TrainingHelper._countKnown(self._model, user_id, s, "favorites") for s in self._mix_subjects
+                ]
 
 
     @staticmethod
@@ -297,7 +322,7 @@ class TrainingHelper:
             item = self._model.getRandom(
                 table=subject,
                 user_id=self._user_id,
-                focus=self._focus,
+                focus=self._item_focus,
                 avoid_ids=avoid_ids,
                 load=conf["item_relations"],
                 filters=conf["item_filters"]
@@ -316,19 +341,19 @@ class TrainingHelper:
     def _getTrainingItem(self)->dict:
         #Finaliser le sujet
         subject = self._subject
-        if subject == "mix":
-            subject = random.choice(self._mix_subjects)
+        if subject in MIXED_SUBJECTS:
+            subject = random.choices(self._mix_subjects, weights=self._mix_weights)[0]
 
         #Recupérer le configuration à utiliser
         conf = TRAININGCONF[subject]
 
         #Résoudre char_or_reading selon les modes du sujet
-        element_from, element_to = self._resolveElements(conf, self._element_from, self._element_to)
+        element_from, element_to = self._subjectElements(subject, self._element_from, self._element_to)
 
         #Récupérer l'item principal
         subject_item = self._getUniqueItem(subject=subject, conf=conf)
         if subject_item is None:
-            raise Exception(f"Aucun élément '{subject}' disponible pour l'utilisateur avec le focus '{self._focus}'")
+            raise Exception(f"Aucun élément '{subject}' disponible pour l'utilisateur avec le focus '{self._item_focus}'")
 
         #Préparer ce qui s'affiche à l'écran pour la question (le texte)
         mode_question = self._getModeFromConf(conf=conf, element_from=element_from, element_to=element_to[0])
@@ -350,7 +375,8 @@ class TrainingHelper:
             "text" : question_text,
             "reading" : "",
             "questions" : [],
-            "user_knowledge" : subject_item["user_knowledge"]["id"]
+            #None pour un favori jamais travaillé (aucune ligne user_knowledge)
+            "user_knowledge" : (subject_item["user_knowledge"] or {}).get("id")
         }
         if question_reading != question_text:
             out["reading"] = question_reading
@@ -392,14 +418,20 @@ class TrainingHelper:
             for i in range(3):
                 proposition_item = None
                 while len(rejected) < MAX_REJECTED_PROPOSITIONS:
-                    proposition_item = self._model.getRandom(
-                        table=subject,
-                        user_id=self._user_id,
-                        focus="random",
-                        avoid_ids=ids + rejected,
-                        load=conf["item_relations"],
-                        filters=conf["item_filters"]
-                    )
+                    #Leurres tirés parmi les éléments connus ; pour les favoris, à défaut,
+                    #parmi tous les éléments (un favori peut n'avoir que peu d'éléments connus
+                    #de son type, voire aucun pour les kanas)
+                    for proposition_focus in (["random", "any"] if self._subject == "favorites" else ["random"]):
+                        proposition_item = self._model.getRandom(
+                            table=subject,
+                            user_id=self._user_id,
+                            focus=proposition_focus,
+                            avoid_ids=ids + rejected,
+                            load=conf["item_relations"],
+                            filters=conf["item_filters"]
+                        )
+                        if proposition_item is not None:
+                            break
                     if proposition_item is None:
                         break
                     p_question = self._getAttributeValues(proposition_item, mode_answer["question.text.attribute"], mode_answer["question.text.attribute.listitem"])
@@ -458,6 +490,21 @@ class TrainingHelper:
         return out
         
 
+
+    def _subjectElements(self, subject:str, element_from:str, element_to:list)->tuple|None:
+        """
+        Éléments (from, to) à utiliser pour une question de `subject` (voir
+        `_resolveElements`). Dans le sujet favorites, les hiraganas et katakanas, qui
+        n'ont pas de mode "français", sont interrogés sur leur son à la place : leurs
+        favoris font ainsi partie du mélange quel que soit le mode choisi.
+        """
+        conf = TRAININGCONF[subject]
+        resolved = self._resolveElements(conf, element_from, element_to)
+        if resolved is None and self._subject == "favorites" and subject in KANA_SUBJECTS:
+            def swap(element:str)->str:
+                return "reading" if element == "french" else element
+            resolved = self._resolveElements(conf, swap(element_from), [swap(et) for et in element_to])
+        return resolved
 
     def _resolveElements(self, conf:dict, element_from:str, element_to:list)->tuple|None:
         """

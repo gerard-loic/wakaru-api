@@ -103,11 +103,17 @@
             "/user_knowledges/{item_id}/read:POST",
             "/user_knowledges/{item_id}/done:POST",
             "/user_knowledges/{item_id}/master:POST",
+            "favorites/me:GET",
+            "favorites/me:POST",
+            "favorites/me/{entity_name}/{entity_id}:DELETE",
             "training:POST",
             "training/configuration:GET",
             "users/me:GET",
             "users/me:PUT",
-            "users/me:DELETE"
+            "users/me:DELETE",
+            "stories/{item_id}:GET",
+            "stories:GET",
+            "sorties:QUERY"
         ],
         "USERTEST" : [
             "compositions:GET",
@@ -192,11 +198,17 @@
             "/user_knowledges/{item_id}/read:POST",
             "/user_knowledges/{item_id}/done:POST",
             "/user_knowledges/{item_id}/master:POST",
+            "favorites/me:GET",
+            "favorites/me:POST",
+            "favorites/me/{entity_name}/{entity_id}:DELETE",
             "training:POST",
             "training/configuration:GET",
             "users/me:GET",
             "users/me:PUT",
-            "users/me:DELETE"
+            "users/me:DELETE",
+            "stories/{item_id}:GET",
+            "stories:GET",
+            "sorties:QUERY"
         ]
     }
     

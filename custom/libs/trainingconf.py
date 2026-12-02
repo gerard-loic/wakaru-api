@@ -445,6 +445,31 @@ TRAININGCONF = {
             ]
         }
     },
+    "favorites" : {
+        "api" : {
+            "name" : "Mes favoris",
+            "subject" : "favorites",
+            "nb_items" : 15,
+            "modes" : [
+                {
+                    "name" : "Du français au japonais",
+                    "element_from" : "french",
+                    "element_to" : ["char_or_reading"]
+                },
+                {
+                    "name" : "Du japonais au français",
+                    "element_from" : "char_or_reading",
+                    "element_to" : ["french"]
+                }
+            ],
+            "focus" : [
+                {
+                    "name" : "Tous mes favoris",
+                    "focus" : "random"
+                }
+            ]
+        }
+    },
     "mix" : {
         "api" : {
             "name" : "Aléatoire",
