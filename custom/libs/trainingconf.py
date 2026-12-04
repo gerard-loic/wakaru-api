@@ -379,7 +379,8 @@ TRAININGCONF = {
             "random" : "Travailler des phrases au hasard",
             "revision" : "Réviser les phrases en cours ou acquises"
         },
-        "item_relations" : [],
+        #Éléments de la phrase (texte + lecture) : furigana côté application
+        "item_relations" : ["sentence_tokens"],
         "item_filters" : {},
         "nb_items" : 10,
         "modes" : [
@@ -394,6 +395,7 @@ TRAININGCONF = {
                 "answer.text.attribute.listitem" : None,
                 "answer.reading.attribute" : None,
                 "answer.reading.attribute.listitem" : None,
+                "answer.tokens.attribute" : "sentence_tokens",
                 "question.instructions" : "Comment écrire cette phrase en japonais ?"
             },
             {
@@ -403,6 +405,7 @@ TRAININGCONF = {
                 "question.text.attribute.listitem" : None,
                 "question.reading.attribute" : None,
                 "question.reading.attribute.listitem" : None,
+                "question.tokens.attribute" : "sentence_tokens",
                 "answer.text.attribute" : "translation",
                 "answer.text.attribute.listitem" : None,
                 "answer.reading.attribute" : None,

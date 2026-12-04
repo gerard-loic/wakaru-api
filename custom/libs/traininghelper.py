@@ -380,6 +380,7 @@ class TrainingHelper:
         }
         if question_reading != question_text:
             out["reading"] = question_reading
+        self._addTokens(out, subject_item, mode_question.get("question.tokens.attribute"))
 
         
         #Préparer les questions
@@ -462,6 +463,7 @@ class TrainingHelper:
                 )
                 if reading != p_out["text"]:
                     p_out["reading"] = reading
+                self._addTokens(p_out, proposition_item, mode_answer.get("answer.tokens.attribute"))
                 ids.append(proposition_item["id"])
                 q_out["propositions"].append(p_out)
 
@@ -481,6 +483,7 @@ class TrainingHelper:
             )
             if reading != p_out["text"]:
                 p_out["reading"] = reading
+            self._addTokens(p_out, subject_item, mode_answer.get("answer.tokens.attribute"))
 
             q_out["propositions"].append(p_out)
             random.shuffle(q_out["propositions"])
@@ -542,6 +545,20 @@ class TrainingHelper:
         value = item[attribute]
         values = json.loads(value) if list_item is not None and value else [value]
         return {str(v).strip().lower() for v in values if v not in (None, "")}
+
+    @staticmethod
+    def _addTokens(out:dict, item:dict, attribute:str|None)->None:
+        """Ajoute à `out` la clé `tokens` : éléments du texte affiché (texte +
+        lecture, dans l'ordre), pour les furigana côté application. Rien si le
+        mode n'en déclare pas (`question.tokens.attribute` /
+        `answer.tokens.attribute`) ou si l'élément n'en a pas."""
+        if attribute is None:
+            return
+        rows = [t for t in (item.get(attribute) or []) if t.get("deleted_at") is None]
+        if not rows:
+            return
+        rows.sort(key=lambda t: t["id"])
+        out["tokens"] = [{"text": t.get("text") or "", "reading": t.get("reading") or ""} for t in rows]
 
     def _getAttributeValue(self, item:dict, attribute:str, list_item)->str:
         if attribute is None:

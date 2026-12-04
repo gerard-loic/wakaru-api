@@ -357,3 +357,26 @@ def build_knowledge_gated_router(
         return success_response(data)
 
     return router
+
+
+def mastered_kanji_chars(db: Session, user_id: int) -> list[str]:
+    """Caractères des kanjis "maitrise" pour `user_id` (même règle que
+    `_knowledge_type`), triés. Sert au front à masquer les furigana des kanjis
+    maîtrisés (préférence `is_furigana_only_if_not_mastered`)."""
+    kanji_table = get_model("kanji").table
+    uk_table = get_model("user_knowledge").table
+    kanji, uk = kanji_table.c, uk_table.c
+    query = (
+        select(kanji.char)
+        .select_from(kanji_table)
+        .join(uk_table, and_(uk.entity_name == "kanji", uk.entity_id == kanji.id))
+        .where(
+            uk.user_id == user_id,
+            uk.deleted_at.is_(None),
+            kanji.deleted_at.is_(None),
+            knowledge_type_conditions()["maitrise"],
+        )
+        .distinct()
+        .order_by(kanji.char)
+    )
+    return [c for c in db.execute(query).scalars().all() if c]

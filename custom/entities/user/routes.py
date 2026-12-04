@@ -9,6 +9,7 @@ from app.entities.user.routes import _parse_with, build_router as build_core_rou
 from app.exceptions import UnauthorizedError
 from app.responses import success_response
 from custom.libs.captchahelper import verify_captcha
+from custom.libs.knowledge_gating import mastered_kanji_chars
 
 
 class RegisterValidator(BaseModel):
@@ -75,6 +76,10 @@ class UpdateMeValidator(BaseModel):
     is_mailing_allowed: bool = Field(None)
     # Mode vacances : les nouveaux thèmes ne sont plus attribués (voir activate_new_theme).
     is_onvacation: bool = Field(None)
+    # Préférence d'affichage des furigana.
+    is_furigana: bool = Field(None)
+    # Furigana affichés uniquement sur les kanji non maîtrisés.
+    is_furigana_only_if_not_mastered: bool = Field(None)
     # Obligatoire pour changer `email` ou `password` (voir UserMethods.update_me).
     current_password: str = Field(None, min_length=1)
 
@@ -164,6 +169,15 @@ def build_router(model, methods, *, create_validator, update_validator):
         data = payload.model_dump(exclude_unset=True)
         obj = methods.update_me(db, user_id, data, with_=_parse_with(with_))
         return success_response(obj)
+
+    @router.get("/me/mastered_kanjis")
+    def get_my_mastered_kanjis(request: Request, db: Session = Depends(get_db)):
+        """Kanjis maîtrisés par l'utilisateur connecté : liste de caractères, sans
+        le reste des fiches (furigana masqués sur ces kanjis côté front)."""
+        user_id = getattr(request.state, "user_id", None)
+        if user_id is None:
+            raise UnauthorizedError("Utilisateur non authentifié.")
+        return success_response(mastered_kanji_chars(db, user_id))
 
     @router.delete("/me")
     def delete_me(request: Request, db: Session = Depends(get_db)):
