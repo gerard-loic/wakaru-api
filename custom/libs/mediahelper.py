@@ -47,6 +47,16 @@ _EXTENSIONS = {
 _WIKIMEDIA_STEPS = [20, 40, 60, 120, 250, 330, 500, 960, 1280, 1920, 3840]
 # .../thumb/<a>/<ab>/<Fichier>/<prefixe><largeur>px-<Fichier>[.png]
 _WIKIMEDIA_THUMB = re.compile(r"^(https?://(?:upload|thumb)\.wikimedia\.org/.+?)/thumb(/.+)/([^/]*?)(\d+)px-([^/]+)$")
+# Fichier original : .../<projet>/<langue>/<a>/<ab>/<Fichier>
+_WIKIMEDIA_ORIGINAL = re.compile(r"^(https?://upload\.wikimedia\.org/[^/]+/[^/]+)(/[0-9a-f]/[0-9a-f]{2})/([^/?#]+)$")
+# Page de description : https://<wiki>/wiki/File:<Fichier>, ou visionneuse .../#/media/File:<Fichier>
+_WIKI_FILE_PAGE = re.compile(
+    r"^https?://([a-z0-9.-]+\.(?:wikipedia|wikimedia|wikivoyage|wiktionary|wikibooks)\.org)"
+    r"/wiki/(?:[^?#]*#/media/)?(?:File|Fichier|Image):([^/?#]+)"
+)
+
+# Largeur des images de thème : celle des miniatures Wikimedia proposées à l'import.
+THEME_IMAGE_WIDTH = 1280
 
 # La politique de Wikimedia impose un User-Agent identifiant le client et un contact
 _USER_AGENT = "wakaru-api/1.0 (https://e-kodo.fr; loic.gerard@e-kodo.fr)"
@@ -63,11 +73,15 @@ class MediaHelper:
         self._dir = Path(media_settings.media_dir)
         self._logger = logging.getLogger("sylo_api.mediahelper")
 
-    def downloadImage(self, url: str, subdir: str = "") -> str:
+    def downloadImage(self, url: str, subdir: str = "", width: int | None = None) -> str:
         """Télécharge l'image `url`, la stocke dans `media_dir/subdir` et renvoie son
         URL publique. Lève une exception si le téléchargement échoue ou si le contenu
-        n'est pas une image supportée."""
-        candidates = self._getCandidateUrls(url.strip())
+        n'est pas une image supportée.
+
+        Avec `width`, une image Wikimedia (miniature, original ou page de description)
+        est demandée en miniature de cette largeur, ou en original s'il est plus
+        étroit. Les autres URLs sont téléchargées telles quelles."""
+        candidates = self._getCandidateUrls(url.strip(), width)
         for i, candidate in enumerate(candidates):
             try:
                 data, ext = self._fetchWithRetry(candidate)
@@ -89,6 +103,14 @@ class MediaHelper:
 
     def getPublicUrl(self, relative_path: str) -> str:
         return f"{media_settings.media_base_url}{media_settings.media_url_path}/{relative_path}"
+
+    def getLocalPath(self, public_url: str | None) -> Path | None:
+        """Fichier stocké derrière une URL renvoyée par `getPublicUrl`, None si l'URL
+        n'en vient pas."""
+        prefix = f"{media_settings.media_base_url}{media_settings.media_url_path}/"
+        if not public_url or not public_url.startswith(prefix):
+            return None
+        return self._dir / public_url[len(prefix):]
 
     def _fetchWithRetry(self, url: str) -> tuple[bytes, str]:
         """`_fetch` avec nouvelles tentatives sur les erreurs passagères."""
@@ -145,15 +167,35 @@ class MediaHelper:
                     raise ValueError(f"Image trop volumineuse : {url}")
         return bytes(data), ext
 
-    def _getCandidateUrls(self, url: str) -> list[str]:
-        """URLs à essayer dans l'ordre. Pour une miniature Wikimedia : largeur arrondie
-        à la taille standard supérieure, puis fichier original (miniature plus large
-        que l'original, refusée par Wikimedia). L'original n'est servi que par
-        upload.wikimedia.org : thumb.wikimedia.org redirige vers l'accueil de Commons."""
+    def _getCandidateUrls(self, url: str, width: int | None = None) -> list[str]:
+        """URLs à essayer dans l'ordre. Pour une miniature Wikimedia : largeur `width`,
+        ou à défaut largeur arrondie à la taille standard supérieure, puis fichier
+        original (miniature plus large que l'original, refusée par Wikimedia).
+        L'original n'est servi que par upload.wikimedia.org : thumb.wikimedia.org
+        redirige vers l'accueil de Commons.
+
+        Avec `width`, un original ou une page de description Wikimedia est aussi
+        demandé en miniature de cette largeur, puis en original."""
         m = _WIKIMEDIA_THUMB.match(url)
-        if m is None:
+        if m is not None:
+            base, path, prefix, current, name = m.groups()
+            step = width or next((s for s in _WIKIMEDIA_STEPS if s >= int(current)), _WIKIMEDIA_STEPS[-1])
+            original_base = base.replace("://thumb.wikimedia.org", "://upload.wikimedia.org", 1)
+            return [f"{base}/thumb{path}/{prefix}{step}px-{name}", f"{original_base}{path}"]
+        if width is None:
             return [url]
-        base, path, prefix, width, name = m.groups()
-        step = next((s for s in _WIKIMEDIA_STEPS if s >= int(width)), _WIKIMEDIA_STEPS[-1])
-        original_base = base.replace("://thumb.wikimedia.org", "://upload.wikimedia.org", 1)
-        return [f"{base}/thumb{path}/{prefix}{step}px-{name}", f"{original_base}{path}"]
+
+        m = _WIKIMEDIA_ORIGINAL.match(url)
+        if m is not None:
+            base, hashed, name = m.groups()
+            # Les miniatures d'un SVG sont servies en PNG
+            thumb = f"{width}px-{name}.png" if name.lower().endswith(".svg") else f"{width}px-{name}"
+            return [f"{base}/thumb{hashed}/{name}/{thumb}", url]
+
+        m = _WIKI_FILE_PAGE.match(url)
+        if m is not None:
+            host, name = m.groups()
+            # Special:FilePath redirige vers la miniature, ou vers l'original sans `width`
+            file_path = f"https://{host}/wiki/Special:FilePath/{name}"
+            return [f"{file_path}?width={width}", file_path]
+        return [url]

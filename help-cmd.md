@@ -21,6 +21,7 @@ Chaque commande applicative affiche son aide avec `--help`, et `make help` liste
 | --- | --- | --- | --- | --- |
 | `activate_new_theme` | Active le dernier thème créé et l'annonce | Oui | Oui | Oui |
 | `delete_theme` | Supprime définitivement un thème et son contenu | Oui | Non | Oui |
+| `set_theme_image` | Remplace l'image du dernier thème, avec son auteur et sa licence | Oui | Non | Oui |
 | `create_user` | Crée un utilisateur | Oui | Oui | Oui |
 | `create_role` | Crée un rôle | Oui | Non | Oui |
 | `sync_permissions` | Crée les permissions manquantes | Oui | Non | Oui |
@@ -74,6 +75,52 @@ make cmd c="delete_theme --id 12"
 Un mot ou un kanji partagé garde sa ligne et les `user_knowledge` de tous les utilisateurs. Les tokens de phrases d'autres thèmes qui pointaient vers un mot supprimé passent à `word_id` NULL et gardent leur `word_uid`. L'import les rattache si le mot revient.
 
 Ne sont pas supprimés : le fichier image du thème dans `media/` et l'historique `sendmails`. `activate_new_theme` compare le sujet du mail : pour un thème réimporté sous le même nom, les adresses déjà servies seront donc ignorées.
+
+### set_theme_image
+
+Remplace l'image du dernier thème créé (le même que celui choisi par `activate_new_theme`), ainsi que son crédit (`image_credit`) et sa licence (`image_licence`).
+
+L'image est traitée comme à l'import : téléchargée, puis stockée dans `media/themes/` sous un nom aléatoire et servie publiquement. Une image Wikimedia est demandée en miniature de 1280 px de large, comme les images de l'import, ou en original si celui-ci est plus étroit. Sont acceptées : une miniature de n'importe quelle largeur, le fichier original (`upload.wikimedia.org`) ou la page du fichier (`.../wiki/File:...`, `.../wiki/Fichier:...`, `...#/media/Fichier:...`). Les autres URLs sont téléchargées sans redimensionnement.
+
+| Option | Description |
+| --- | --- |
+| `--url URL` | Obligatoire. URL de l'image. |
+| `--author AUTEUR` | Obligatoire. Auteur, affiché sous l'image dans le mail d'annonce. |
+| `--licence LICENCE` | Obligatoire (alias `--license`). Licence, ex : `CC BY-SA 4.0`. |
+| `--id ID` | Id du thème, à la place du dernier thème créé. |
+| `--dry-run` | Ne télécharge rien et ne modifie rien : affiche le thème, l'image actuelle et les URLs qui seraient essayées. |
+
+```bash
+make cmd c="set_theme_image --url 'https://commons.wikimedia.org/wiki/File:Exemple.jpg' --author 'Jean Dupont' --licence 'CC BY-SA 4.0' --dry-run"
+make cmd c="set_theme_image --url 'https://commons.wikimedia.org/wiki/File:Exemple.jpg' --author 'Jean Dupont' --licence 'CC BY-SA 4.0'"
+```
+
+Si le téléchargement échoue, le thème n'est pas modifié. L'ancien fichier reste dans `media/` : les mails d'annonce déjà envoyés pointent vers lui.
+
+#### Trouver une image
+
+Chercher sur **Wikimedia Commons**, la médiathèque libre de Wikipédia : <https://commons.wikimedia.org/wiki/Special:MediaSearch>.
+
+- Chercher de préférence en anglais : les résultats sont bien plus nombreux.
+- Les filtres en haut des résultats trient par licence et par taille (choisir « Large »).
+- Depuis un article Wikipédia, cliquer sur une image donne une URL en `...#/media/Fichier:...`, acceptée telle quelle par `--url`.
+
+Sur la page du fichier (`https://commons.wikimedia.org/wiki/File:Nom.jpg`) :
+
+| Option | Où la trouver |
+| --- | --- |
+| `--url` | L'URL de la page elle-même. |
+| `--author` | Bouton « Use this file » / « Utiliser ce fichier » au-dessus de l'image (texte d'attribution), ou ligne « Author » du tableau « Summary ». |
+| `--licence` | Même bouton, ou section « Licensing » en bas de page (ex : `CC BY-SA 4.0`, `CC0`, `Public domain`). |
+
+Pour que l'image ressemble à celles des autres thèmes :
+
+- **Format paysage, autour de 3:2 :** les images actuelles font environ 1280 × 850.
+- **Au moins 1280 px de large :** la taille de l'original est indiquée sous l'image (« Original file »). Une image plus étroite est gardée à sa taille d'origine.
+- **Licences possibles :** CC0, domaine public, CC BY, CC BY-SA. Pour les licences CC BY et CC BY-SA, l'auteur doit être crédité : c'est le rôle de `--author`, affiché dans le mail d'annonce.
+- **À éviter :** les images en « fair use » ou « non-free » de la Wikipédia anglaise. Elles ne sont pas sur Commons et ne sont pas réutilisables.
+
+D'autres banques d'images libres existent (Openverse, Unsplash, Pexels…), mais leurs images ne sont pas redimensionnées par la commande : vérifier vous-même leur largeur et leur format.
 
 ## Commandes du core Sylo
 
