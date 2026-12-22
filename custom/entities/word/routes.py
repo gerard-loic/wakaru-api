@@ -9,4 +9,5 @@ def build_router(model, methods, *, create_validator, update_validator):
         create_validator=create_validator,
         update_validator=update_validator,
         detail_extra=methods.detail_extra,
+        public_read=True,
     )

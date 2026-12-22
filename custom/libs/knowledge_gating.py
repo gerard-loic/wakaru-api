@@ -41,6 +41,7 @@ from app.crud.routes import build_crud_router
 from app.database import get_db
 from app.exceptions import NotFoundError
 from app.responses import serialize, success_response
+from custom.libs.visitor_access import mark_public_read, resolve_optional_user, visitor_clause
 
 _settings = get_settings()
 
@@ -114,14 +115,18 @@ def _known_entity_ids_clause(model: type[EntityModel], user_id: int) -> ColumnEl
     return model.pk_column.in_(known_ids)
 
 
-def _knowledge_filter(db: Session, request: Request, model: type[EntityModel]) -> ColumnElement | None:
-    """`None` si l'utilisateur voit tout (permission KNOWLEDGE_UNLIMITED), sinon la
-    clause à combiner en AND pour ne garder que les lignes qu'il connaît déjà."""
+def _knowledge_filter(
+    db: Session, request: Request, model: type[EntityModel], *, knowledge_gated: bool = True
+) -> ColumnElement | None:
+    """`None` si l'utilisateur voit tout (permission KNOWLEDGE_UNLIMITED, ou entité
+    non filtrée par la connaissance), sinon la clause à combiner en AND pour ne garder
+    que les lignes qu'il connaît déjà. Sans utilisateur (visiteur d'une route
+    `public_read`), seul le contenu de la leçon gratuite est visible."""
     user_id = getattr(request.state, "user_id", None)
     if user_id is None:
-        # Ne devrait pas arriver (auth globale obligatoire), mais ne rien
-        # divulguer par défaut plutôt que planter.
-        return model.pk_column.is_(None)
+        return visitor_clause(db, model)
+    if not knowledge_gated:
+        return None
     if user_has_permission(db, user_id, KNOWLEDGE_UNLIMITED_UID):
         return None
     return _known_entity_ids_clause(model, user_id)
@@ -244,13 +249,26 @@ def build_knowledge_gated_router(
     create_validator: Type[BaseModel],
     update_validator: Type[BaseModel],
     detail_extra: Callable[[Session, object], dict] | None = None,
+    public_read: bool = False,
+    knowledge_gated: bool = True,
 ) -> APIRouter:
     """Équivalent de `build_crud_router`, mais les routes `list`/`get`/`QUERY` sont
     restreintes aux lignes connues de l'utilisateur courant (voir le docstring du
     module). `create`/`update`/`delete` sont déléguées telles quelles.
 
     `detail_extra(db, obj)` renvoie des champs calculés à ajouter à la réponse de
-    `GET /{item_id}` uniquement."""
+    `GET /{item_id}` uniquement.
+
+    `public_read` : les routes de lecture deviennent accessibles sans token, limitées
+    alors au contenu de la leçon gratuite (voir `custom/libs/visitor_access.py`).
+    `knowledge_gated=False` : pas de filtrage par la connaissance pour un utilisateur
+    connecté (lecture CRUD classique), utile avec `public_read`."""
+
+    def _filter(db: Session, request: Request) -> ColumnElement | None:
+        if public_read:
+            resolve_optional_user(request, db)
+        return _knowledge_filter(db, request, model, knowledge_gated=knowledge_gated)
+
     router = build_crud_router(
         model,
         methods,
@@ -279,7 +297,7 @@ def build_knowledge_gated_router(
             limit=limit,
             offset=resolved_offset,
             with_=_parse_with(with_),
-            filter_clause=_knowledge_filter(db, request, model),
+            filter_clause=_filter(db, request),
             order_by=order_clauses,
         )
         if with_knowledge:
@@ -295,10 +313,12 @@ def build_knowledge_gated_router(
         )
 
     def _run_query(payload: _QueryPayload, request: Request, db: Session):
+        # En premier : résout l'utilisateur (routes `public_read`) avant tout usage.
+        gate_clause = _filter(db, request)
         user_clause = compile_filter(payload.filter, model) if payload.filter else None
         if payload.knowledge is not None:
             user_clause = _combine(user_clause, _knowledge_type_filter(request, model, payload.knowledge))
-        filter_clause = _combine(user_clause, _knowledge_filter(db, request, model))
+        filter_clause = _combine(user_clause, gate_clause)
         order_clauses = compile_order_by(payload.orderby, model) if payload.orderby else None
         resolved_offset = _resolve_offset(payload.page, payload.offset, payload.limit)
         items, total = methods.list(
@@ -341,7 +361,7 @@ def build_knowledge_gated_router(
         db: Session = Depends(get_db),
     ):
         casted_id = model.cast_pk(item_id)
-        knowledge_clause = _knowledge_filter(db, request, model)
+        knowledge_clause = _filter(db, request)
         if knowledge_clause is not None:
             visible = (
                 db.query(model.pk_column)
@@ -355,6 +375,9 @@ def build_knowledge_gated_router(
         if detail_extra is not None:
             data.update(detail_extra(db, obj))
         return success_response(data)
+
+    if public_read:
+        mark_public_read(model)
 
     return router
 
